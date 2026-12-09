@@ -32,16 +32,21 @@ class PathTree:
 		self.curGoal.modified = True
 	
 	def goNext(self):
-		smallest = curGoal.next[0]
-		smallestDist = math.sqrt(math.pow(finalGoal.x - smallest.x, 2) + math.pow(finalGoal.y - smallest.y, 2))
-		for i in curgoal.next:
-			tempDist = math.sqrt(math.pow(finalGoal.x - i.x, 2) + math.pow(finalGoal.y - i.y, 2))
-			if tempDist < smallestDist:
-				smallest = i
-				smallestDist = tempDist
-		self.curGoal = smallest
-		self.goalStack.append(curGoal)
-		return smallest
+		goal_next = Goal(0, 0, 0)
+		if len(curGoal.next) == 0:
+			goal_next = self.goBack()
+		else:
+			goal_next = curGoal.next[0]
+			smallestDist = math.sqrt(math.pow(finalGoal.x - goal_next.x, 2) + math.pow(finalGoal.y - goal_next.y, 2))
+			for i in curgoal.next:
+				tempDist = math.sqrt(math.pow(finalGoal.x - i.x, 2) + math.pow(finalGoal.y - i.y, 2))
+				if tempDist < smallestDist:
+					smallest = i
+					smallestDist = tempDist
+			self.curGoal = smallest
+			self.goalStack.append(curGoal)
+			
+		return goal_next
 	
 	def goBack(self):
 		if self.curGoal = self.goalStack[0]:
@@ -50,6 +55,7 @@ class PathTree:
 			back = self.goalStack.pop()
 			self.curGoal = self.goalStack[len(goalStack)-1]
 			self.curGoal.next.remove(back)
+		return curGoal
 	
 	def isEmpty(self):
 		return self.empty
@@ -60,11 +66,18 @@ class PathFinder:
 		self.objective_in = rospy.Service('set_objective', Objective, path_to_objective)
 		self.lidar_in = rospy.Subscriber("/scan", LaserScan, lidar_callback)
 		self.odom_in = rospy.Subscriber("/odom", Odometry, odom_callback)
-		# need topic to know if robot is moving
 		
 		self.lidar_scan = LaserScan()
 		self.odom = Odometry()
 		
+	def move_request(self, x, y):
+		rospy.wait_for_service("move_robot")
+		try:
+			move_robot = rospy.ServiceProxy("move_robot", MoveRequest)
+			success = move_robot(x, y)
+			return success
+		except rospy.ServiceException as e:
+			print("Service call failed: %s"%e)
 		
 	def lidar_callback(self, data):
 		self.lidar_scan = data
@@ -87,10 +100,10 @@ class PathFinder:
 		return out
 	
 	def clear_index_start(self, dist, angle, lidar):
-		return int(((angle - atan(0.25/dist)) - lidar.angle_min) / lidar.angle_increment)
+		return int(((angle - atan(dist/0.25)) - lidar.angle_min) / lidar.angle_increment)
 	
 	def clear_index_end(self, dist, angle, lidar):
-		return int(((angle + atan(0.25/dist)) - lidar.angle_min) / lidar.angle_increment)
+		return int(((angle + atan(dist/0.25)) - lidar.angle_min) / lidar.angle_increment)
 	
 	def clear_check(self, dist, angle, lidar):
 		
@@ -103,7 +116,7 @@ class PathFinder:
 			clear = False
 			
 		clear_index = start
-		while clear_index <= end and clear == False:
+		while clear_index <= end and clear == True:
 			cur = lidar.ranges[clear_index]
 			if not self.compare_min_dist(cur, dist_safe_margin):
 				clear = False
@@ -159,8 +172,6 @@ class PathFinder:
 		
 		if dist >= 0.5 and mid_x > 0 and mid_x <= 15 and mid_y >= -7.5 and mid_y <= 7.5:
 			tree.addNew(mid_x, mid_y, slope)
-		
-		
 
 	def path_to_objective(self, obj):
 
@@ -188,33 +199,84 @@ class PathFinder:
 			elif len(goal_tree.curGoal.next) == 0 and not goal_tree.curGoal.isModified():
 				last = 0.0
 				index = 0
-				while index < len(self.cur_scan.ranges):
+				while index < len(cur_scan.ranges):
 					if not self.is_valid_dist(cur_scan.ranges[index]) and self.is_valid_dist(last):
 						self.opening_add(index, cur_scan, goal_tree)
-					last = self.cur_scan.ranges[index]
+					last = cur_scan.ranges[index]
 					index += 1
 						
 			next_goal = goal_tree.goNext()
 			dist_to_goal = math.dist((cur_location.x, cur_location.y), (next_goal.x, next_goal.y))
-			angle_to_goal = (next_goal.y - cur_location.y) / (next_goal.x - cur_location.x)
-			if clear_check(dist_to_goal, angle_to_goal, cur_scan):
-				# move_request(next_goal.x, next_goal.y)
-				# while Moving:
-					# rospy.sleep(10)
-			elif 
-	
+			angle_to_goal = math.atan((next_goal.y - cur_location.y) / (next_goal.x - cur_location.x))
+			
+			if self.clear_check(dist_to_goal, angle_to_goal, cur_scan):
+				success = move_request(next_goal.x, next_goal.y)
+				if not success:
+					backtrack = goal_tree.goBack()
+					move_request(backtrack.x, backtrack.y)
+			else:
+				inverse_slope = -1/next_goal.slope
+				sign_mod = -1
+				if next_goal.slope < 0:
+					sign_mod = 1
+				
+				sub_one_x = next_goal.x + sign_mod*(0.4/math.sqrt(1 + math.pow(inverse_slope)))
+				sub_one_y = next_goal.y + sign_mod*((0.4 * (inverse_slope))/math.sqrt(1 + math.pow(inverse_slope)))
+				dist_sub_one = math.dist((cur_location.x, cur_location.y), (sub_one_x, sub_one_y))
+				ang_sub_one = math.atan((sub_one_y - cur_location.y) / (sub_one_x - cur_location.x))
+				
+				if self.clear_check(dist_sub_one, ang_sub_one, cur_scan):
+					success = move_request(sub_one_x, sub_one_y)
+					if success and self.clear_check(dist_to_goal, angle_to_goal, cur_scan):
+						success = move_request(next_goal.x, next_goal.y)
+						if not success:
+							move_request(sub_one_x, sub_one_y)
+							backtrack = goal_tree.goBack()
+							move_request(backtrack.x, backtrack.y)		
+					else:
+						backtrack = goal_tree.goBack()
+						move_request(backtrack.x, backtrack.y)		
+				else:
+					sub_two_x = sub_one_x - sign_mod*(0.4/math.sqrt(1 + math.pow(next_goal.slope)))
+					sub_two_y = sub_one_y - sign_mod*((0.4 * (next_goal.slope))/math.sqrt(1 + math.pow(next_goal.slope)))
+					dist_sub_two = math.dist((cur_location.x, cur_location.y), (sub_one_x, sub_one_y))
+					ang_sub_two = math.atan((sub_two_y - cur_location.y) / (sub_two_x - cur_location.x))
+					
+					if self.clear_check(dist_sub_two, ang_sub_two, cur_scan):
+						success = move_request(sub_two_x, sub_two_y)
+						if not success:
+							backtrack = goal_tree.goBack()
+							move_request(backtrack.x, backtrack.y)
+						elif self.clear_check(dist_to_goal, angle_to_goal, cur_scan):
+							success = move_request(next_goal.x, next_goal.y)
+							if not success:
+								move_request(sub_one_x, sub_one_y)
+								backtrack = goal_tree.goBack()
+								move_request(backtrack.x, backtrack.y)
+						elif self.clear_check(dist_sub_one, ang_sub_one, cur_scan):
+							success = move_request(sub_one_x, sub_one_y)
+							if not success:
+								move_request(sub_two_x, sub_two_y)
+								backtrack = goal_tree.goBack()
+								move_request(backtrack.x, backtrack.y)
+							elif self.clear_check(dist_to_goal, angle_to_goal, cur_scan):
+								success = move_request(dist_to_goal.x, angle_to_goal.y)
+								if not success:
+									move_request(sub_one_x, sub_one_y)
+									move_request(sub_two_x, sub_two_y)
+									backtrack = goal_tree.goBack()
+									move_request(backtrack.x, backtrack.y)
 
-
-		return ObjectiveResponse("Sucessfully pathed to ["+req.x+", "+req.y+"]")	
-	
-	
+		output = ObjectiveResponse("Pathing to ["{obj.x}", "{obj.y}"] Failed!")
+		if at_objective:
+			output = ObjectiveResponse("Sucessfully pathed to ["{obj.x}", "{obj.y}"]")
+		return output	
 
 if __name__ == "__main__":
-	
+		
 	rospy.init_node('project_main')
 	pathfind = PathFinder()
 	rospy.spin()
-	
-	
-	
-	
+
+
+		
