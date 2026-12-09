@@ -9,10 +9,11 @@ from nav_msgs.msg import Odometry
 
 
 class Goal:
-	def __init__(self, x, y, slope)
+	def __init__(self, x, y, slope, open_len)
 		self.x = x
 		self.y = y
 		self.slope = slope
+		self.open_len = open_len
 		self.next = []
 		self.modified = False
 	
@@ -22,7 +23,7 @@ class Goal:
 class PathTree:
 	def __init__(self, finalGoal):
 		self.finalGoal = finalGoal
-		self.curGoal = Goal(0, 0, 0)
+		self.curGoal = Goal(0, 0, 0, 0.5)
 		self.goalStack = []
 		goalStack.append(curGoal)
 		self.empty = False
@@ -32,7 +33,7 @@ class PathTree:
 		self.curGoal.modified = True
 	
 	def goNext(self):
-		goal_next = Goal(0, 0, 0)
+		goal_next = Goal(0, 0, 0, 0)
 		if len(curGoal.next) == 0:
 			goal_next = self.goBack()
 		else:
@@ -171,7 +172,7 @@ class PathFinder:
 		mid_y = (right_y + left_y)/2
 		
 		if dist >= 0.5 and mid_x > 0 and mid_x <= 15 and mid_y >= -7.5 and mid_y <= 7.5:
-			tree.addNew(mid_x, mid_y, slope)
+			tree.addNew(mid_x, mid_y, slope, dist/2)
 
 	def path_to_objective(self, obj):
 
@@ -187,15 +188,15 @@ class PathFinder:
 	
 			# if we have a clear path to the objective, go there
 			if clear_check(dist_to_obj, angle_to_obj, cur_scan):
-				goal_tree.addNew(obj.x, obj.y, -1/math.tan(angle_to_obj))
+				goal_tree.addNew(obj.x, obj.y, -1/math.tan(angle_to_obj), 0.5)
 			elif clear_check(dist_to_obj - 0.4, angle_to_obj, cur_scan):
 				if obj.x - goal_tree.curGoal.x == 0:
-					goal_tree.addNew(obj.x, obj.y - 0.4, -1/math.tan(angle_to_obj))
+					goal_tree.addNew(obj.x, obj.y - 0.4, -1/math.tan(angle_to_obj), 0.5)
 				else:
 					rise_run_obj = (obj.y - goal_tree.curGoal.y) / (obj.x - goal_tree.curGoal.x)
 					adjust_obj_x = goal_tree.curGoal.x + (dist_to_obj - 0.4)/(math.sqrt(1 + math.pow(rise_run_obj, 2)))
 					adjust_obj_y = goal_tree.curGoal.y + (dist_to_obj - 0.4) * (rise_run_obj)/(math.sqrt(1 + math.pow(rise_run_obj, 2)))
-					goal_tree.addNew(adjust_obj_x, adjust_obj_y, -1/math.tan(angle_to_obj))
+					goal_tree.addNew(adjust_obj_x, adjust_obj_y, -1/math.tan(angle_to_obj), 0.5)
 			elif len(goal_tree.curGoal.next) == 0 and not goal_tree.curGoal.isModified():
 				last = 0.0
 				index = 0
@@ -219,48 +220,82 @@ class PathFinder:
 				sign_mod = -1
 				if next_goal.slope < 0:
 					sign_mod = 1
+				sub_one_x_mod = 0.4/math.sqrt(1 + math.pow(inverse_slope))
+				sub_one_y_mod = (0.4 * (inverse_slope))/math.sqrt(1 + math.pow(inverse_slope))
 				
-				sub_one_x = next_goal.x + sign_mod*(0.4/math.sqrt(1 + math.pow(inverse_slope)))
-				sub_one_y = next_goal.y + sign_mod*((0.4 * (inverse_slope))/math.sqrt(1 + math.pow(inverse_slope)))
-				dist_sub_one = math.dist((cur_location.x, cur_location.y), (sub_one_x, sub_one_y))
-				ang_sub_one = math.atan((sub_one_y - cur_location.y) / (sub_one_x - cur_location.x))
+				sub_one_x_pos = next_goal.x + sub_one_x_mod
+				sub_one_y_pos = next_goal.y + sub_one_y_mod
+				dist_sub_one_pos = math.dist((cur_location.x, cur_location.y), (sub_one_x_pos, sub_one_y_pos))
+				dist_one_goal_pos = math.dist((next_goal.x, next_goal.y), (sub_one_x_pos, sub_one_y_pos))
+				ang_sub_one_pos = math.atan((sub_one_y_pos - cur_location.y) / (sub_one_x_pos - cur_location.x))
+				ang_one_goal_pos = math.atan((next_goal.y - sub_one_y_pos) / (next_goal.x - sub_one_x_pos))
 				
-				if self.clear_check(dist_sub_one, ang_sub_one, cur_scan):
-					success = move_request(sub_one_x, sub_one_y)
-					if success and self.clear_check(dist_to_goal, angle_to_goal, cur_scan):
+				sub_one_x_neg = next_goal.x - sub_one_x_mod
+				sub_one_y_neg = next_goal.y - sub_one_y_mod
+				dist_sub_one_neg = math.dist((cur_location.x, cur_location.y), (sub_one_x_neg, sub_one_y_neg))
+				dist_one_goal_neg = math.dist((next_goal.x, next_goal.y), (sub_one_x_neg, sub_one_y_neg))
+				ang_sub_one_neg = math.atan((sub_one_y_neg - cur_location.y) / (sub_one_x_neg - cur_location.x))
+				ang_one_goal_neg = math.atan((next_goal.y - sub_one_y_neg) / (next_goal.x - sub_one_x_neg))
+				
+				if self.clear_check(dist_sub_one_pos, ang_sub_one_pos, cur_scan):
+					success = move_request(sub_one_x_pos, sub_one_y_pos)
+					if success and self.clear_check(dist_one_goal_pos, ang_one_goal_pos, cur_scan):
 						success = move_request(next_goal.x, next_goal.y)
 						if not success:
-							move_request(sub_one_x, sub_one_y)
+							move_request(sub_one_x_pos, sub_one_y_pos)
+							backtrack = goal_tree.goBack()
+							move_request(backtrack.x, backtrack.y)		
+					else:
+						backtrack = goal_tree.goBack()
+						move_request(backtrack.x, backtrack.y)
+				elif self.clear_check(dist_sub_one_neg, ang_sub_one_neg, cur_scan):
+					success = move_request(sub_one_x_neg, sub_one_y_neg)
+					if success and self.clear_check(dist_one_goal_neg, ang_one_goal_neg, cur_scan):
+						success = move_request(next_goal.x, next_goal.y)
+						if not success:
+							move_request(sub_one_x_neg, sub_one_y_neg)
 							backtrack = goal_tree.goBack()
 							move_request(backtrack.x, backtrack.y)		
 					else:
 						backtrack = goal_tree.goBack()
 						move_request(backtrack.x, backtrack.y)		
 				else:
-					sub_two_x = sub_one_x - sign_mod*(0.4/math.sqrt(1 + math.pow(next_goal.slope)))
-					sub_two_y = sub_one_y - sign_mod*((0.4 * (next_goal.slope))/math.sqrt(1 + math.pow(next_goal.slope)))
-					dist_sub_two = math.dist((cur_location.x, cur_location.y), (sub_one_x, sub_one_y))
+					sub_two_x = next_goal.x + sign_mod*(next_goal.open_len + 0.4/math.sqrt(1 + math.pow(next_goal.slope)))
+					sub_two_y = next_goal.y + sign_mod*(next_goal.open_len + (0.4 * (next_goal.slope))/math.sqrt(1 + math.pow(next_goal.slope)))
+					dist_sub_two = math.dist((cur_location.x, cur_location.y), (sub_two_x, sub_two_y))
 					ang_sub_two = math.atan((sub_two_y - cur_location.y) / (sub_two_x - cur_location.x))
+					
+					dist_two_one_pos = math.dist((sub_two_x, sub_two_y), (sub_one_x_pos, sub_one_y_pos))
+					ang_two_one_pos = math.atan((sub_one_y_pos - sub_two_y) / (sub_one_x_pos - sub_two_x))
+					dist_two_one_neg = math.dist((sub_two_x, sub_two_y), (sub_one_x_neg, sub_one_y_neg))
+					ang_two_one_neg = math.atan((sub_one_y_neg - sub_two_y) / (sub_one_x_neg - sub_two_x))
 					
 					if self.clear_check(dist_sub_two, ang_sub_two, cur_scan):
 						success = move_request(sub_two_x, sub_two_y)
 						if not success:
 							backtrack = goal_tree.goBack()
 							move_request(backtrack.x, backtrack.y)
-						elif self.clear_check(dist_to_goal, angle_to_goal, cur_scan):
-							success = move_request(next_goal.x, next_goal.y)
-							if not success:
-								move_request(sub_one_x, sub_one_y)
-								backtrack = goal_tree.goBack()
-								move_request(backtrack.x, backtrack.y)
-						elif self.clear_check(dist_sub_one, ang_sub_one, cur_scan):
-							success = move_request(sub_one_x, sub_one_y)
+						elif self.clear_check(dist_two_one_pos, ang_two_one_pos, cur_scan):
+							success = move_request(sub_one_x_pos, sub_one_y_pos)
 							if not success:
 								move_request(sub_two_x, sub_two_y)
 								backtrack = goal_tree.goBack()
 								move_request(backtrack.x, backtrack.y)
-							elif self.clear_check(dist_to_goal, angle_to_goal, cur_scan):
-								success = move_request(dist_to_goal.x, angle_to_goal.y)
+							elif self.clear_check(dist_one_goal_pos, ang_one_goal_pos, cur_scan):
+								success = move_request(next_goal.x, next_goal.y)
+								if not success:
+									move_request(sub_one_x_pos, sub_one_y_pos)
+									move_request(sub_two_x, sub_two_y)
+									backtrack = goal_tree.goBack()
+									move_request(backtrack.x, backtrack.y)
+						elif self.clear_check(dist_two_one_neg, ang_two_one_neg, cur_scan):
+							success = move_request(sub_one_x_neg, sub_one_y_neg)
+							if not success:
+								move_request(sub_two_x, sub_two_y)
+								backtrack = goal_tree.goBack()
+								move_request(backtrack.x, backtrack.y)
+							elif self.clear_check(dist_one_goal_neg, ang_one_goal_neg, cur_scan):
+								success = move_request(next_goal.x, next_goal.y)
 								if not success:
 									move_request(sub_one_x, sub_one_y)
 									move_request(sub_two_x, sub_two_y)
@@ -273,10 +308,7 @@ class PathFinder:
 		return output	
 
 if __name__ == "__main__":
-		
+	
 	rospy.init_node('project_main')
 	pathfind = PathFinder()
 	rospy.spin()
-
-
-		
