@@ -8,7 +8,8 @@ def set_objective(x, y):
 	rospy.wait_for_service('set_objective')
 	try:
 		set_objective_call = rospy.ServiceProxy('set_objective', Objective)
-		response = set_objective_call(x, y)
+		return_msg = set_objective_call(x, y)
+		print(return_msg.response)
 		
 	except rospy.ServiceException as e:
 		print("Service call failed: %s"%e)
