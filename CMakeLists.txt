@@ -13,6 +13,7 @@ find_package(catkin REQUIRED COMPONENTS
 add_service_files(
   FILES
   Objective.srv
+  MoveRequest.srv
 )
 
 generate_messages(

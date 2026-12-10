@@ -7,9 +7,9 @@ from sensor_msgs.msg import LaserScan
 from tf.transformations import euler_from_quaternion
 
 try:
-    from robotics2026_pathfinding_project.srv import Objective, ObjectiveResponse
+    from robotics2026_pathfinding_project.srv import MoveRequest, MoveRequestResponse
 except ImportError:
-    Objective = None
+    MoveRequest = None
 
 
 class RobotMover:
@@ -24,15 +24,15 @@ class RobotMover:
         self.got_odom = False
         self.latest_scan = None
 
-        self.LINEAR_SPEED = 0.20             # m/s
-        self.ANGULAR_SPEED = 0.60            # rad/s
-        self.STOP_DIST = 0.35                # meters emergency stop threshold
-        self.MIN_VALID_DIST = 0.16           # ignore front chassis posts
-        self.FRONT_MARGIN = math.radians(15.0)  # +/- 15 degree safety cone
+        self.LINEAR_SPEED = 0.20                      # m/s
+        self.ANGULAR_SPEED = 0.60                     # rad/s
+        self.STOP_DIST = 0.45                         # meters emergency stop threshold
+        self.MIN_VALID_DIST = 0.33                    # ignore front chassis posts
+        self.FRONT_MARGIN = math.radians(15.0)        # +/- 15 degree safety cone
 
-        if start_service and Objective is not None:
-            self.srv = rospy.Service('move_to_waypoint', Objective, self.handle_service)
-            rospy.loginfo("move_to_waypoint service ready.")
+        if start_service and MoveRequest is not None:
+            self.srv = rospy.Service('move_to_waypoint', MoveRequest, self.handle_service)
+            rospy.loginfo("move_to_waypoint (MoveRequest bool) service ready.")
 
     def odom_callback(self, msg):
         self.current_x = msg.pose.pose.position.x
@@ -122,7 +122,7 @@ class RobotMover:
 
     def handle_service(self, req):
         status = self.move_to(req.x, req.y)
-        return ObjectiveResponse(status)
+        return MoveRequestResponse(success=(status == "arrived"))
 
 
 if __name__ == '__main__':
