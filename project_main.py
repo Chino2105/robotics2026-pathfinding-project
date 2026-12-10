@@ -71,7 +71,7 @@ class PathFinder:
 	def move_request(self, x, y):
 		rospy.wait_for_service("move_robot")
 		try:
-			move_robot = rospy.ServiceProxy("move_robot", MoveRequest)
+			move_robot = rospy.ServiceProxy("move_to_waypoint", MoveRequest)
 			success = move_robot(x, y)
 			return success
 		except rospy.ServiceException as e:
