@@ -4,7 +4,6 @@ import rospy
 import math
 from robotics_project.srv import Objective, ObjectiveResponse
 from sensor_msgs.msg import LaserScan
-from nav_msgs.msg import Odometry
 
 
 
@@ -66,10 +65,8 @@ class PathFinder:
 		
 		self.objective_in = rospy.Service('set_objective', Objective, path_to_objective)
 		self.lidar_in = rospy.Subscriber("/scan", LaserScan, lidar_callback)
-		self.odom_in = rospy.Subscriber("/odom", Odometry, odom_callback)
 		
 		self.lidar_scan = LaserScan()
-		self.odom = Odometry()
 		
 	def move_request(self, x, y):
 		rospy.wait_for_service("move_robot")
@@ -82,9 +79,6 @@ class PathFinder:
 		
 	def lidar_callback(self, data):
 		self.lidar_scan = data
-	
-	def odom_callback(self, data):
-		self.odom = data
 		
 	def compare_min_dist(self, distance_input, min_distance)
 		out = False
