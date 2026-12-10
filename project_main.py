@@ -69,11 +69,11 @@ class PathFinder:
 		self.lidar_scan = LaserScan()
 		
 	def move_request(self, x, y):
-		rospy.wait_for_service("move_robot")
+		rospy.wait_for_service("move_to_waypoint")
 		try:
 			move_robot = rospy.ServiceProxy("move_to_waypoint", MoveRequest)
-			success = move_robot(x, y)
-			return success
+			movement = move_robot(x, y)
+			return movement.success
 		except rospy.ServiceException as e:
 			print("Service call failed: %s"%e)
 		
@@ -181,9 +181,9 @@ class PathFinder:
 			cur_scan = self.lidar_scan
 	
 			# if we have a clear path to the objective, go there
-			if clear_check(dist_to_obj, angle_to_obj, cur_scan):
+			if self.clear_check(dist_to_obj, angle_to_obj, cur_scan):
 				goal_tree.addNew(obj.x, obj.y, -1/math.tan(angle_to_obj), 0.5)
-			elif clear_check(dist_to_obj - 0.4, angle_to_obj, cur_scan):
+			elif self.clear_check(dist_to_obj - 0.4, angle_to_obj, cur_scan):
 				if obj.x - goal_tree.curGoal.x == 0:
 					goal_tree.addNew(obj.x, obj.y - 0.4, -1/math.tan(angle_to_obj), 0.5)
 				else:
@@ -205,10 +205,10 @@ class PathFinder:
 			angle_to_goal = math.atan((next_goal.y - cur_location.y) / (next_goal.x - cur_location.x))
 			
 			if self.clear_check(dist_to_goal, angle_to_goal, cur_scan):
-				success = move_request(next_goal.x, next_goal.y)
+				success = self.move_request(next_goal.x, next_goal.y)
 				if not success:
 					backtrack = goal_tree.goBack()
-					move_request(backtrack.x, backtrack.y)
+					self.move_request(backtrack.x, backtrack.y)
 			else:
 				inverse_slope = -1/next_goal.slope
 				sign_mod = -1
@@ -232,27 +232,27 @@ class PathFinder:
 				ang_one_goal_neg = math.atan((next_goal.y - sub_one_y_neg) / (next_goal.x - sub_one_x_neg))
 				
 				if self.clear_check(dist_sub_one_pos, ang_sub_one_pos, cur_scan):
-					success = move_request(sub_one_x_pos, sub_one_y_pos)
+					success = self.move_request(sub_one_x_pos, sub_one_y_pos)
 					if success and self.clear_check(dist_one_goal_pos, ang_one_goal_pos, cur_scan):
-						success = move_request(next_goal.x, next_goal.y)
+						success = self.move_request(next_goal.x, next_goal.y)
 						if not success:
-							move_request(sub_one_x_pos, sub_one_y_pos)
+							self.move_request(sub_one_x_pos, sub_one_y_pos)
 							backtrack = goal_tree.goBack()
-							move_request(backtrack.x, backtrack.y)		
+							self.move_request(backtrack.x, backtrack.y)		
 					else:
 						backtrack = goal_tree.goBack()
-						move_request(backtrack.x, backtrack.y)
+						self.move_request(backtrack.x, backtrack.y)
 				elif self.clear_check(dist_sub_one_neg, ang_sub_one_neg, cur_scan):
-					success = move_request(sub_one_x_neg, sub_one_y_neg)
+					success = self.move_request(sub_one_x_neg, sub_one_y_neg)
 					if success and self.clear_check(dist_one_goal_neg, ang_one_goal_neg, cur_scan):
-						success = move_request(next_goal.x, next_goal.y)
+						success = self.move_request(next_goal.x, next_goal.y)
 						if not success:
-							move_request(sub_one_x_neg, sub_one_y_neg)
+							self.move_request(sub_one_x_neg, sub_one_y_neg)
 							backtrack = goal_tree.goBack()
-							move_request(backtrack.x, backtrack.y)		
+							self.move_request(backtrack.x, backtrack.y)		
 					else:
 						backtrack = goal_tree.goBack()
-						move_request(backtrack.x, backtrack.y)		
+						self.move_request(backtrack.x, backtrack.y)		
 				else:
 					sub_two_x = next_goal.x + sign_mod*(next_goal.open_len + 0.4/math.sqrt(1 + math.pow(next_goal.slope)))
 					sub_two_y = next_goal.y + sign_mod*(next_goal.open_len + (0.4 * (next_goal.slope))/math.sqrt(1 + math.pow(next_goal.slope)))
@@ -265,36 +265,36 @@ class PathFinder:
 					ang_two_one_neg = math.atan((sub_one_y_neg - sub_two_y) / (sub_one_x_neg - sub_two_x))
 					
 					if self.clear_check(dist_sub_two, ang_sub_two, cur_scan):
-						success = move_request(sub_two_x, sub_two_y)
+						success = self.move_request(sub_two_x, sub_two_y)
 						if not success:
 							backtrack = goal_tree.goBack()
-							move_request(backtrack.x, backtrack.y)
+							self.move_request(backtrack.x, backtrack.y)
 						elif self.clear_check(dist_two_one_pos, ang_two_one_pos, cur_scan):
-							success = move_request(sub_one_x_pos, sub_one_y_pos)
+							success = self.move_request(sub_one_x_pos, sub_one_y_pos)
 							if not success:
-								move_request(sub_two_x, sub_two_y)
+								self.move_request(sub_two_x, sub_two_y)
 								backtrack = goal_tree.goBack()
-								move_request(backtrack.x, backtrack.y)
+								self.move_request(backtrack.x, backtrack.y)
 							elif self.clear_check(dist_one_goal_pos, ang_one_goal_pos, cur_scan):
-								success = move_request(next_goal.x, next_goal.y)
+								success = self.move_request(next_goal.x, next_goal.y)
 								if not success:
-									move_request(sub_one_x_pos, sub_one_y_pos)
-									move_request(sub_two_x, sub_two_y)
+									self.move_request(sub_one_x_pos, sub_one_y_pos)
+									self.move_request(sub_two_x, sub_two_y)
 									backtrack = goal_tree.goBack()
-									move_request(backtrack.x, backtrack.y)
+									self.move_request(backtrack.x, backtrack.y)
 						elif self.clear_check(dist_two_one_neg, ang_two_one_neg, cur_scan):
-							success = move_request(sub_one_x_neg, sub_one_y_neg)
+							success = self.move_request(sub_one_x_neg, sub_one_y_neg)
 							if not success:
-								move_request(sub_two_x, sub_two_y)
+								self.move_request(sub_two_x, sub_two_y)
 								backtrack = goal_tree.goBack()
-								move_request(backtrack.x, backtrack.y)
+								self.move_request(backtrack.x, backtrack.y)
 							elif self.clear_check(dist_one_goal_neg, ang_one_goal_neg, cur_scan):
-								success = move_request(next_goal.x, next_goal.y)
+								success = self.move_request(next_goal.x, next_goal.y)
 								if not success:
-									move_request(sub_one_x, sub_one_y)
-									move_request(sub_two_x, sub_two_y)
+									self.move_request(sub_one_x, sub_one_y)
+									self.move_request(sub_two_x, sub_two_y)
 									backtrack = goal_tree.goBack()
-									move_request(backtrack.x, backtrack.y)
+									self.move_request(backtrack.x, backtrack.y)
 
 		output = ObjectiveResponse("Pathing to ["{obj.x}", "{obj.y}"] Failed!")
 		if at_objective:
