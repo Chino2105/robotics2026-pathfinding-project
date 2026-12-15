@@ -1,294 +1,302 @@
-#! usr/bin/env python3
+#!/usr/bin/env python3
+from nav_msgs.msg import Odometry
+from geometry_msgs.msg import Twist
+from tf.transformations import euler_from_quaternion
 
 import rospy
+from yahboomcar_msgs.msg import ArmJoint
 import math
 from robotics2026_pathfinding_project.srv import Objective, ObjectiveResponse, MoveRequest
 from sensor_msgs.msg import LaserScan
 
 
-
 class Goal:
-        def __init__(self, x, y, slope, open_len):
-                self.x = x
-                self.y = y
-                self.slope = slope
-                self.open_len = open_len
-                self.next = []
-                self.modified = False
-        
-        def isModified(self):
-                return self.modified
-                
+    def __init__(self, x, y, slope=0.0, open_len=0.5):
+        self.x = x
+        self.y = y
+        self.slope = slope
+        self.open_len = open_len
+        self.next = []
+        self.expanded = False
+        self.spins = 0
+
+
 class PathTree:
-        def __init__(self, finalGoal):
-                self.finalGoal = finalGoal
-                self.curGoal = Goal(0, 0, 0, 0.5)
-                self.goalStack = []
-                self.goalStack.append(self.curGoal)
-                self.empty = False
-        
-        def addNew(self, x, y, slope, open_len=0.5):
-                self.curGoal.next.append(Goal(x, y, slope, open_len))
-                self.curGoal.modified = True
-        
-        def goNext(self):
-                goal_next = Goal(0, 0, 0, 0)
-                if len(self.curGoal.next) == 0:
-                        goal_next = self.goBack()
-                else:
-                        goal_next = self.curGoal.next[0]
-                        smallest = goal_next
-                        smallestDist = math.sqrt(math.pow(self.finalGoal.x - goal_next.x, 2) + math.pow(self.finalGoal.y - goal_next.y, 2))
-                        for i in self.curGoal.next:
-                                tempDist = math.sqrt(math.pow(self.finalGoal.x - i.x, 2) + math.pow(self.finalGoal.y - i.y, 2))
-                                if tempDist < smallestDist:
-                                        smallest = i
-                                        smallestDist = tempDist
-                        self.curGoal = smallest
-                        self.goalStack.append(self.curGoal)
-                        goal_next = smallest
-                        
-                return goal_next
-        
-        def goBack(self):
-                if self.curGoal == self.goalStack[0]:
-                        self.empty = True
-                else:
-                        back = self.goalStack.pop()
-                        self.curGoal = self.goalStack[len(self.goalStack)-1]
-                        self.curGoal.next.remove(back)
-                return self.curGoal
-        def isEmpty(self):
-                return self.empty
-        
+    def __init__(self, finalGoal):
+        self.finalGoal = finalGoal
+        self.curGoal = Goal(0.0, 0.0)
+        self.goalStack = [self.curGoal]
+        self.visited = []
+        self.empty = False
+
+    def addNew(self, x, y, slope=0.0, open_len=0.5):
+        self.curGoal.next.append(Goal(x, y, slope, open_len))
+
+    def isEmpty(self):
+        return self.empty
+
+
 class PathFinder:
-        def __init__(self):
-                
-                self.objective_in = rospy.Service('set_objective', Objective, self.path_to_objective)
-                self.lidar_in = rospy.Subscriber("/scan", LaserScan, self.lidar_callback)
-                
-                self.lidar_scan = LaserScan()
-                
-        def move_request(self, x, y):
-                rospy.wait_for_service("move_to_waypoint")
-                try:
-                        move_robot = rospy.ServiceProxy("move_to_waypoint", MoveRequest)
-                        movement = move_robot(x, y)
-                        return movement.success
-                except rospy.ServiceException as e:
-                        print("Service call failed: %s"%e)
-                
-        def lidar_callback(self, data):
-                self.lidar_scan = data
-                
-        def compare_min_dist(self, distance_input, min_distance):
-                out = False
-                if not self.is_valid_dist(distance_input) or distance_input >= min_distance:
-                        out = True
-                return out
-        
-        def is_valid_dist(self, dist_input):
-                if math.isinf(dist_input) or math.isnan(dist_input):
-                        return False
-                if dist_input <= 0.33:
-                        return False
-                return True
-        
-        def clear_index_start(self, dist, angle, lidar):
-                half_ang = math.atan2(0.25, max(dist, 0.1))
-                return int(((angle - half_ang) - lidar.angle_min) / lidar.angle_increment)
-        
-        def clear_index_end(self, dist, angle, lidar):
-                half_ang = math.atan2(0.25, max(dist, 0.1))
-                return int(((angle + half_ang) - lidar.angle_min) / lidar.angle_increment)
-        
-        def clear_check(self, dist, angle, lidar):
-                if lidar is None or len(lidar.ranges) == 0:
-                        return False
-                start = max(0, self.clear_index_start(dist, angle, lidar))
-                end = min(len(lidar.ranges) - 1, self.clear_index_end(dist, angle, lidar))
-                dist_safe_margin = max(dist + 0.15, 0.45)
-                
-                for clear_index in range(start, end + 1):
-                        cur = lidar.ranges[clear_index]
-                        if not self.compare_min_dist(cur, dist_safe_margin):
-                                return False
-                return True
-        
-        def opening_add(self, ind_left, lidar, tree):
-                
-                left = lidar.ranges[ind_left]
-                right = 0.0
-                ind_right = ind_left
-                found = False
-                while ind_right < len(lidar.ranges) and not found:
-                        if self.is_valid_dist(lidar.ranges[ind_right]):
-                                right = lidar.ranges[ind_right]
-                                found = True
-                        else:
-                                ind_right += 1
-                
-                robot_left_ang = lidar.angle_min + (ind_left * lidar.angle_increment)
-                left_x = tree.curGoal.x + left * math.cos(robot_left_ang)
-                left_y = tree.curGoal.y + left * math.sin(robot_left_ang)
+    def __init__(self):
+        self.cmd_pub = rospy.Publisher("/cmd_vel", Twist, queue_size=5)
+        self.arm_pub = rospy.Publisher("/TargetAngle", ArmJoint, queue_size=10)
+        self.objective_in = rospy.Service("set_objective", Objective, self.path_to_objective)
+        self.lidar_in = rospy.Subscriber("/scan", LaserScan, self.lidar_callback)
+        rospy.Subscriber("/odom", Odometry, self.odom_callback)
 
-                robot_right_ang = lidar.angle_min + (ind_right * lidar.angle_increment)
-                right_x = tree.curGoal.x + right * math.cos(robot_right_ang)
-                right_y = tree.curGoal.y + right * math.sin(robot_right_ang)
+        self.lidar_scan = None
+        self.odom_x = 0.0
+        self.odom_y = 0.0
+        self.odom_yaw = 0.0
+        self.got_odom = False
 
-                slope = (right_y - left_y) / (right_x - left_x) if not math.isclose(right_x, left_x, abs_tol=1e-6) else 1e6
-                dist = math.hypot(right_x - left_x, right_y - left_y)
+    def move_request(self, x, y):
+        rospy.wait_for_service("move_to_waypoint")
+        try:
+            move_robot = rospy.ServiceProxy("move_to_waypoint", MoveRequest)
+            return move_robot(x, y).success
+        except rospy.ServiceException as e:
+            rospy.logerr("Service call failed: %s", e)
+            return False
 
-                mid_x = (right_x + left_x) / 2.0
-                mid_y = (right_y + left_y) / 2.0
+    def odom_callback(self, data):
+        self.odom_x = data.pose.pose.position.x
+        self.odom_y = data.pose.pose.position.y
+        q = data.pose.pose.orientation
+        _, _, self.odom_yaw = euler_from_quaternion([q.x, q.y, q.z, q.w])
+        self.got_odom = True
 
-                if dist >= 0.5 and mid_x > 0 and mid_x <= 15 and mid_y >= -7.5 and mid_y <= 7.5:
-                        tree.addNew(mid_x, mid_y, slope, dist / 2.0)
+    def lidar_callback(self, data):
+        self.lidar_scan = data
 
-        def path_to_objective(self, obj):
+    def is_valid_dist(self, dist_input):
+        if math.isinf(dist_input) or math.isnan(dist_input):
+            return False
+        # Filter chassis standoffs (<= 0.24m) while keeping real walls (0.25m+)
+        return dist_input > 0.24
 
-                goal_tree = PathTree(obj)
-                at_objective = False
-        
-                while not at_objective and not goal_tree.isEmpty() and not rospy.is_shutdown():
-        
-                        dist_to_obj = math.dist((goal_tree.curGoal.x, goal_tree.curGoal.y), (obj.x, obj.y))
-                        angle_to_obj = math.atan2(obj.y - goal_tree.curGoal.y, obj.x - goal_tree.curGoal.x)
-                        cur_location = goal_tree.curGoal
-                        cur_scan = self.lidar_scan
-        
-                        # if we have a clear path to the objective, go there
-                        if self.clear_check(dist_to_obj, angle_to_obj, cur_scan):
-                                goal_tree.addNew(obj.x, obj.y, (-1/math.tan(angle_to_obj) if not math.isclose(math.tan(angle_to_obj), 0.0, abs_tol=1e-6) else 1e6), 0.5)
-                        elif self.clear_check(dist_to_obj - 0.4, angle_to_obj, cur_scan):
-                                if obj.x - goal_tree.curGoal.x == 0:
-                                        goal_tree.addNew(obj.x, obj.y - 0.4, (-1/math.tan(angle_to_obj) if not math.isclose(math.tan(angle_to_obj), 0.0, abs_tol=1e-6) else 1e6), 0.5)
-                                else:
-                                        rise_run_obj = (obj.y - goal_tree.curGoal.y) / (obj.x - goal_tree.curGoal.x)
-                                        adjust_obj_x = goal_tree.curGoal.x + (dist_to_obj - 0.4)/(math.sqrt(1 + math.pow(rise_run_obj, 2)))
-                                        adjust_obj_y = goal_tree.curGoal.y + (dist_to_obj - 0.4) * (rise_run_obj)/(math.sqrt(1 + math.pow(rise_run_obj, 2)))
-                                        goal_tree.addNew(adjust_obj_x, adjust_obj_y, (-1/math.tan(angle_to_obj) if not math.isclose(math.tan(angle_to_obj), 0.0, abs_tol=1e-6) else 1e6), 0.5)
-                        elif len(goal_tree.curGoal.next) == 0 and not goal_tree.curGoal.isModified():
-                                last = 0.0
-                                index = 0
-                                while index < len(cur_scan.ranges):
-                                        if not self.is_valid_dist(cur_scan.ranges[index]) and self.is_valid_dist(last):
-                                                self.opening_add(index, cur_scan, goal_tree)
-                                        last = cur_scan.ranges[index]
-                                        index += 1
-                                                
-                        next_goal = goal_tree.goNext()
-                        dist_to_goal = math.dist((cur_location.x, cur_location.y), (next_goal.x, next_goal.y))
-                        angle_to_goal = math.atan2((next_goal.y - cur_location.y), (next_goal.x - cur_location.x))
+    def clear_check(self, dist, rel_angle, lidar):
+        if lidar is None or len(lidar.ranges) == 0:
+            return False
+        if rel_angle < (lidar.angle_min + 0.08) or rel_angle > (lidar.angle_max - 0.08):
+            return False
+        half_ang = max(math.atan2(0.18, max(dist, 0.1)), 0.21)
+        dist_safe_margin = max(dist + 0.10, 0.42)
 
-                        if self.clear_check(dist_to_goal, angle_to_goal, cur_scan):
-                                success = self.move_request(next_goal.x, next_goal.y)
-                                if success and math.isclose(next_goal.x, obj.x, abs_tol=0.05) and math.isclose(next_goal.y, obj.y, abs_tol=0.05):
-                                        at_objective = True
-                                if not success:
-                                        backtrack = goal_tree.goBack()
-                                        self.move_request(backtrack.x, backtrack.y)
-                        else:
-                                inverse_slope = (-1 / next_goal.slope if not math.isclose(next_goal.slope, 0.0, abs_tol=1e-6) else 1e6)
-                                sign_mod = -1
-                                if next_goal.slope < 0:
-                                        sign_mod = 1
-                                sub_one_x_mod = 0.4 / math.sqrt(1 + math.pow(inverse_slope, 2))
-                                sub_one_y_mod = (0.4 * inverse_slope) / math.sqrt(1 + math.pow(inverse_slope, 2))
+        for i, cur in enumerate(lidar.ranges):
+            ray_ang = lidar.angle_min + i * lidar.angle_increment
+            diff = math.atan2(math.sin(ray_ang - rel_angle), math.cos(ray_ang - rel_angle))
+            if abs(diff) <= half_ang:
+                if self.is_valid_dist(cur) and cur < dist_safe_margin:
+                    return False
+        return True
 
-                                sub_one_x_pos = next_goal.x + sub_one_x_mod
-                                sub_one_y_pos = next_goal.y + sub_one_y_mod
-                                dist_sub_one_pos = math.dist((cur_location.x, cur_location.y), (sub_one_x_pos, sub_one_y_pos))
-                                dist_one_goal_pos = math.dist((next_goal.x, next_goal.y), (sub_one_x_pos, sub_one_y_pos))
-                                ang_sub_one_pos = math.atan2((sub_one_y_pos - cur_location.y), (sub_one_x_pos - cur_location.x))
-                                ang_one_goal_pos = math.atan2((next_goal.y - sub_one_y_pos), (next_goal.x - sub_one_x_pos))
+    def celebrate_wave(self):
+        """Raise arm straight up and do a 'whoop whoop' wave + claw pump on arrival."""
+        try:
+            rospy.loginfo("Objective reached! Doing celebratory 'whoop whoop' wave...")
+            for sid, ang in [(2, 90.0), (3, 90.0), (4, 90.0)]:
+                self.arm_pub.publish(ArmJoint(id=sid, run_time=500, angle=ang))
+                rospy.sleep(0.15)
+            rospy.sleep(0.45)
 
-                                sub_one_x_neg = next_goal.x - sub_one_x_mod
-                                sub_one_y_neg = next_goal.y - sub_one_y_mod
-                                dist_sub_one_neg = math.dist((cur_location.x, cur_location.y), (sub_one_x_neg, sub_one_y_neg))
-                                dist_one_goal_neg = math.dist((next_goal.x, next_goal.y), (sub_one_x_neg, sub_one_y_neg))
-                                ang_sub_one_neg = math.atan2((sub_one_y_neg - cur_location.y), (sub_one_x_neg - cur_location.x))
-                                ang_one_goal_neg = math.atan2((next_goal.y - sub_one_y_neg), (next_goal.x - sub_one_x_neg))
+            for _ in range(2):
+                self.arm_pub.publish(ArmJoint(id=4, run_time=300, angle=55.0))
+                self.arm_pub.publish(ArmJoint(id=6, run_time=300, angle=40.0))
+                rospy.sleep(0.35)
+                self.arm_pub.publish(ArmJoint(id=4, run_time=300, angle=125.0))
+                self.arm_pub.publish(ArmJoint(id=6, run_time=300, angle=135.0))
+                rospy.sleep(0.35)
 
-                                if self.clear_check(dist_sub_one_pos, ang_sub_one_pos, cur_scan):
-                                        success = self.move_request(sub_one_x_pos, sub_one_y_pos)
-                                        if success and self.clear_check(dist_one_goal_pos, ang_one_goal_pos, cur_scan):
-                                                success = self.move_request(next_goal.x, next_goal.y)
-                                                if success and math.isclose(next_goal.x, obj.x, abs_tol=0.05) and math.isclose(next_goal.y, obj.y, abs_tol=0.05):
-                                                        at_objective = True
-                                                if not success:
-                                                        self.move_request(sub_one_x_pos, sub_one_y_pos)
-                                                        backtrack = goal_tree.goBack()
-                                                        self.move_request(backtrack.x, backtrack.y)
-                                        else:
-                                                backtrack = goal_tree.goBack()
-                                                self.move_request(backtrack.x, backtrack.y)
-                                elif self.clear_check(dist_sub_one_neg, ang_sub_one_neg, cur_scan):
-                                        success = self.move_request(sub_one_x_neg, sub_one_y_neg)
-                                        if success and self.clear_check(dist_one_goal_neg, ang_one_goal_neg, cur_scan):
-                                                success = self.move_request(next_goal.x, next_goal.y)
-                                                if success and math.isclose(next_goal.x, obj.x, abs_tol=0.05) and math.isclose(next_goal.y, obj.y, abs_tol=0.05):
-                                                        at_objective = True
-                                                if not success:
-                                                        self.move_request(sub_one_x_neg, sub_one_y_neg)
-                                                        backtrack = goal_tree.goBack()
-                                                        self.move_request(backtrack.x, backtrack.y)
-                                        else:
-                                                backtrack = goal_tree.goBack()
-                                                self.move_request(backtrack.x, backtrack.y)
-                                else:
-                                        sub_two_x = next_goal.x + sign_mod * (next_goal.open_len + 0.4 / math.sqrt(1 + math.pow(next_goal.slope, 2)))
-                                        sub_two_y = next_goal.y + sign_mod * (next_goal.open_len + (0.4 * next_goal.slope) / math.sqrt(1 + math.pow(next_goal.slope, 2)))
-                                        dist_sub_two = math.dist((cur_location.x, cur_location.y), (sub_two_x, sub_two_y))
-                                        ang_sub_two = math.atan2((sub_two_y - cur_location.y), (sub_two_x - cur_location.x))
+            for sid, ang in [(6, 90.0), (4, 0.0), (3, 0.0), (2, 135.0)]:
+                self.arm_pub.publish(ArmJoint(id=sid, run_time=500, angle=ang))
+                rospy.sleep(0.15)
+            rospy.sleep(0.45)
+        except Exception as e:
+            rospy.logwarn("Celebrate wave skipped: %s", e)
 
-                                        dist_two_one_pos = math.dist((sub_two_x, sub_two_y), (sub_one_x_pos, sub_one_y_pos))
-                                        ang_two_one_pos = math.atan2((sub_one_y_pos - sub_two_y), (sub_one_x_pos - sub_two_x))
-                                        dist_two_one_neg = math.dist((sub_two_x, sub_two_y), (sub_one_x_neg, sub_one_y_neg))
-                                        ang_two_one_neg = math.atan2((sub_one_y_neg - sub_two_y), (sub_one_x_neg - sub_two_x))
+    def backup_slightly(self, duration=1.8):
+        """Back up ~0.32m when an obstacle blocks forward motion."""
+        rospy.loginfo("Backing up to clear obstacle...")
+        rate = rospy.Rate(20)
+        tw = Twist()
+        tw.linear.x = -0.18
+        t0 = rospy.Time.now()
+        while not rospy.is_shutdown() and (rospy.Time.now() - t0).to_sec() < duration:
+            self.cmd_pub.publish(tw)
+            rate.sleep()
+        self.cmd_pub.publish(Twist())
+        rospy.sleep(0.2)
 
-                                        if self.clear_check(dist_sub_two, ang_sub_two, cur_scan):
-                                                success = self.move_request(sub_two_x, sub_two_y)
-                                                if not success:
-                                                        backtrack = goal_tree.goBack()
-                                                        self.move_request(backtrack.x, backtrack.y)
-                                                elif self.clear_check(dist_two_one_pos, ang_two_one_pos, cur_scan):
-                                                        success = self.move_request(sub_one_x_pos, sub_one_y_pos)
-                                                        if not success:
-                                                                self.move_request(sub_two_x, sub_two_y)
-                                                                backtrack = goal_tree.goBack()
-                                                                self.move_request(backtrack.x, backtrack.y)
-                                                        elif self.clear_check(dist_one_goal_pos, ang_one_goal_pos, cur_scan):
-                                                                success = self.move_request(next_goal.x, next_goal.y)
-                                                                if success and math.isclose(next_goal.x, obj.x, abs_tol=0.05) and math.isclose(next_goal.y, obj.y, abs_tol=0.05):
-                                                                        at_objective = True
-                                                                if not success:
-                                                                        self.move_request(sub_one_x_pos, sub_one_y_pos)
-                                                                        self.move_request(sub_two_x, sub_two_y)
-                                                                        backtrack = goal_tree.goBack()
-                                                                        self.move_request(backtrack.x, backtrack.y)
-                                                elif self.clear_check(dist_two_one_neg, ang_two_one_neg, cur_scan):
-                                                        success = self.move_request(sub_one_x_neg, sub_one_y_neg)
-                                                        if not success:
-                                                                self.move_request(sub_two_x, sub_two_y)
-                                                                backtrack = goal_tree.goBack()
-                                                                self.move_request(backtrack.x, backtrack.y)
-                                                        elif self.clear_check(dist_one_goal_neg, ang_one_goal_neg, cur_scan):
-                                                                success = self.move_request(next_goal.x, next_goal.y)
-                                                                if success and math.isclose(next_goal.x, obj.x, abs_tol=0.05) and math.isclose(next_goal.y, obj.y, abs_tol=0.05):
-                                                                        at_objective = True
-                                                                if not success:
-                                                                        self.move_request(sub_one_x_neg, sub_one_y_neg)
-                                                                        self.move_request(sub_two_x, sub_two_y)
-                                                                        backtrack = goal_tree.goBack()
-                                                                        self.move_request(backtrack.x, backtrack.y)
+    def rotate_in_place(self, delta_rad):
+        """Physically rotate the robot so front LiDAR can scan new angles."""
+        target_yaw = math.atan2(math.sin(self.odom_yaw + delta_rad), math.cos(self.odom_yaw + delta_rad))
+        rate = rospy.Rate(20)
+        t0 = rospy.Time.now()
+        while not rospy.is_shutdown() and (rospy.Time.now() - t0).to_sec() < 4.5:
+            err = math.atan2(math.sin(target_yaw - self.odom_yaw), math.cos(target_yaw - self.odom_yaw))
+            if abs(err) < 0.08:
+                break
+            tw = Twist()
+            tw.angular.z = 0.60 if err > 0 else -0.60
+            self.cmd_pub.publish(tw)
+            rate.sleep()
+        self.cmd_pub.publish(Twist())
+        rospy.sleep(0.25)
 
-                output = ObjectiveResponse(f"Pathing to [{obj.x}, {obj.y}] Failed!")
-                if at_objective:
-                        output = ObjectiveResponse(f"Successfully pathed to [{obj.x}, {obj.y}]")
-                return output
+    def discover_branches(self, cur_x, cur_y, yaw, cur_scan, obj, tree):
+        """Scan real front LiDAR FOV for all open corridors & corner openings."""
+        candidates = []
+
+        # 1. Corner depth-jump openings (walls ending into side corridors)
+        valid_hist = []
+        for idx, r in enumerate(cur_scan.ranges):
+            if self.is_valid_dist(r):
+                if len(valid_hist) >= 4:
+                    prev_idx, prev_r = valid_hist[-4]
+                    if (r - prev_r) > 0.85 and r > 1.4:
+                        raw_ang = cur_scan.angle_min + idx * cur_scan.angle_increment
+                        step_ang = yaw + raw_ang + 0.55
+                        wp_d = min(prev_r + 0.45, 1.25)
+                        candidates.append((wp_d, step_ang, raw_ang + 0.55))
+                    elif (prev_r - r) > 0.85 and prev_r > 1.4:
+                        raw_ang = cur_scan.angle_min + prev_idx * cur_scan.angle_increment
+                        step_ang = yaw + raw_ang - 0.55
+                        wp_d = min(r + 0.45, 1.25)
+                        candidates.append((wp_d, step_ang, raw_ang - 0.55))
+                valid_hist.append((idx, r))
+
+        # 2. Radial sweep across real front FOV (angle_min .. angle_max)
+        min_deg = int(math.degrees(cur_scan.angle_min)) + 8
+        max_deg = int(math.degrees(cur_scan.angle_max)) - 8
+        for deg in range(min_deg, max_deg + 1, 8):
+            rel_ang = math.radians(deg)
+            world_ang = yaw + rel_ang
+            for step_d in [1.25, 0.90, 0.65]:
+                if self.clear_check(step_d, rel_ang, cur_scan):
+                    candidates.append((step_d, world_ang, rel_ang))
+                    break
+
+        # Filter out already-visited waypoints & score by distance to final objective
+        scored = []
+        for step_d, world_ang, rel_ang in candidates:
+            if not self.clear_check(step_d, rel_ang, cur_scan):
+                continue
+            wx = cur_x + step_d * math.cos(world_ang)
+            wy = cur_y + step_d * math.sin(world_ang)
+            if any(math.hypot(wx - vx, wy - vy) < 0.45 for vx, vy in tree.visited):
+                continue
+            dist_to_obj = math.hypot(obj.x - wx, obj.y - wy)
+            scored.append((dist_to_obj - 0.15 * step_d, wx, wy))
+
+        scored.sort(key=lambda item: item[0])
+
+        # Keep up to 3 distinct spatial branches so dead-ends have real alternatives
+        picked = []
+        for _, wx, wy in scored:
+            if all(math.hypot(wx - px, wy - py) > 0.55 for px, py in picked):
+                picked.append((wx, wy))
+            if len(picked) == 3:
+                break
+
+        for wx, wy in picked:
+            tree.visited.append((wx, wy))
+            tree.addNew(wx, wy)
+            rospy.loginfo("Added branch waypoint: (%.2f, %.2f)", wx, wy)
+
+        tree.curGoal.expanded = True
+
+    def path_to_objective(self, obj):
+        while (self.lidar_scan is None or not self.got_odom) and not rospy.is_shutdown():
+            rospy.sleep(0.05)
+
+        tree = PathTree(obj)
+        tree.curGoal.x = self.odom_x
+        tree.curGoal.y = self.odom_y
+        tree.visited.append((self.odom_x, self.odom_y))
+
+        max_steps = 24
+        steps = 0
+        direct_failed_at = []
+
+        while not tree.isEmpty() and steps < max_steps and not rospy.is_shutdown():
+            steps += 1
+            cur_x = self.odom_x
+            cur_y = self.odom_y
+            yaw = self.odom_yaw
+            cur_scan = self.lidar_scan
+
+            # Check if already within 0.65m of final objective
+            dist_to_obj = math.hypot(obj.x - cur_x, obj.y - cur_y)
+            if dist_to_obj <= 0.65:
+                rospy.loginfo("Arrived within 0.65m of objective (%.2f, %.2f)!", obj.x, obj.y)
+                self.celebrate_wave()
+                return ObjectiveResponse(f"Successfully pathed to [{obj.x}, {obj.y}]")
+
+            world_ang_to_obj = math.atan2(obj.y - cur_y, obj.x - cur_x)
+            rel_ang_to_obj = math.atan2(math.sin(world_ang_to_obj - yaw), math.cos(world_ang_to_obj - yaw))
+
+            # 1. Direct line of sight to final objective
+            already_tried_direct = any(math.hypot(cur_x - fx, cur_y - fy) < 0.65 for fx, fy in direct_failed_at)
+            if not already_tried_direct and self.clear_check(dist_to_obj, rel_ang_to_obj, cur_scan):
+                rospy.loginfo("Direct path clear to objective (%.2f, %.2f)", obj.x, obj.y)
+                if self.move_request(obj.x, obj.y):
+                    self.celebrate_wave()
+                return ObjectiveResponse(f"Successfully pathed to [{obj.x}, {obj.y}]")
+                direct_failed_at.append((cur_x, cur_y))
+                self.backup_slightly()
+                continue
+
+            # 2. Expand open branches from current waypoint if not yet expanded
+            if not tree.curGoal.expanded:
+                self.discover_branches(cur_x, cur_y, yaw, cur_scan, obj, tree)
+
+            # 3. If front FOV found zero open branches (e.g. facing a wall), physically spin 120 deg to look around
+            if len(tree.curGoal.next) == 0 and tree.curGoal.spins < 2:
+                tree.curGoal.spins += 1
+                rospy.loginfo("No open path in front FOV; rotating 120 deg (%d/2) to scan...", tree.curGoal.spins)
+                self.rotate_in_place(2.094)
+                tree.curGoal.expanded = False
+                continue
+
+            # 4. Dead end (all branches exhausted): physically backtrack to parent waypoint on goalStack
+            if len(tree.curGoal.next) == 0:
+                if len(tree.goalStack) <= 1:
+                    tree.empty = True
+                    break
+                dead_node = tree.goalStack.pop()
+                parent_node = tree.goalStack[-1]
+                tree.curGoal = parent_node
+                rospy.logwarn("Dead end at (%.2f, %.2f)! Physically backtracking to parent waypoint (%.2f, %.2f)",
+                              dead_node.x, dead_node.y, parent_node.x, parent_node.y)
+                if not self.move_request(parent_node.x, parent_node.y):
+                    self.backup_slightly()
+                    self.move_request(parent_node.x, parent_node.y)
+                continue
+
+            # 5. Pop the best untried child waypoint and drive to it
+            next_goal = tree.curGoal.next.pop(0)
+            rospy.loginfo("Driving to waypoint (%.2f, %.2f) [remaining branches here: %d]",
+                          next_goal.x, next_goal.y, len(tree.curGoal.next))
+
+            if self.move_request(next_goal.x, next_goal.y):
+                # Reached waypoint: push onto goalStack so we can backtrack here later if needed
+                next_goal.x = self.odom_x
+                next_goal.y = self.odom_y
+                tree.curGoal = next_goal
+                tree.goalStack.append(next_goal)
+            else:
+                # Blocked mid-drive: back up slightly and try next sibling branch from here
+                rospy.logwarn("Blocked heading to (%.2f, %.2f)! Backing up to try alternate branch.",
+                              next_goal.x, next_goal.y)
+                self.backup_slightly()
+                tree.curGoal.x = self.odom_x
+                tree.curGoal.y = self.odom_y
+
+        return ObjectiveResponse(f"Pathing to [{obj.x}, {obj.y}] Failed!")
+
 
 if __name__ == "__main__":
-        rospy.init_node("project_main")
-        node = PathFinder()
-        rospy.spin()
+    rospy.init_node("project_main")
+    node = PathFinder()
+    rospy.spin()

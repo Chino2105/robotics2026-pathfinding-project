@@ -26,9 +26,9 @@ class RobotMover:
 
         self.LINEAR_SPEED = 0.20                      # m/s
         self.ANGULAR_SPEED = 0.60                     # rad/s
-        self.STOP_DIST = 0.45                         # meters emergency stop threshold
-        self.MIN_VALID_DIST = 0.33                    # ignore front chassis posts
-        self.FRONT_MARGIN = math.radians(15.0)        # +/- 15 degree safety cone
+        self.STOP_DIST = 0.40                         # meters emergency stop threshold
+        self.MIN_VALID_DIST = 0.24                    # ignore front chassis posts
+        self.FRONT_MARGIN = math.radians(18.0)        # +/- 15 degree safety cone
 
         if start_service and MoveRequest is not None:
             self.srv = rospy.Service('move_to_waypoint', MoveRequest, self.handle_service)
