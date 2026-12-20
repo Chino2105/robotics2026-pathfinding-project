@@ -1,3 +1,20 @@
 # Robotics 2026 Pathfinding Project
 ## Lawrence Ivan Kring IV and Melvin Chino-Hernandez
-In this project we developed a pathfinding program for the ROSMASTERX3 plus robot. The program is able to reach a set of target coordinates using its LiDAR sensor to avoid any obstacles and reach its goal most efficiently.
+In this project we developed a pathfinding program for the Rosmaster X3plus robot. The program is able to reach a set of target coordinates using its LiDAR sensor to avoid any obstacles and reach its goal most efficiently.
+Our program requires Ubuntu 20.04, Python 3.15, ROS-Noetic, and the Rosmaster X3plus robot platform.
+
+To setup the program:
+catkin_make
+source ~/catkin_ws/devel/setup.bash
+chmod +X project_main.py
+chmod +X robot_movement.py
+chmod +X set_objective.py
+chmod +X arm_mission.py
+
+To run the program:
+Terminal 1 -
+roslaunch yahboomcar_bringup bringup.launch
+Terminal 2 -
+roslaunch yahboomcar_nav laser_bringup.launch
+Terminal 3 -
+rosrun 
