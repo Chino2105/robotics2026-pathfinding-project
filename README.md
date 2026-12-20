@@ -9,7 +9,6 @@ source ~/catkin_ws/devel/setup.bash
 chmod +X project_main.py
 chmod +X robot_movement.py
 chmod +X set_objective.py
-chmod +X arm_mission.py
 
 To run the program:
 Terminal 1 -
@@ -17,4 +16,9 @@ roslaunch yahboomcar_bringup bringup.launch
 Terminal 2 -
 roslaunch yahboomcar_nav laser_bringup.launch
 Terminal 3 -
-rosrun 
+rosrun set_objective.py
+rosrun robot_movement.py
+rosrun project_main.py
+
+X is the x-coordinate of the point you want to pathfind to and Y is the y-coordinate.
+roscall set_objective X Y
