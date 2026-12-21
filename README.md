@@ -22,3 +22,9 @@ rosrun project_main.py
 
 X is the x-coordinate of the point you want to pathfind to and Y is the y-coordinate.
 roscall set_objective X Y
+
+Limitations:
+The backtracking functionality of the program is incomplete, so the robot might get lost deep into a pathing branch. 
+The program also tends to take corners very tight, so any protrusions from the side of the robot might result in collision.
+
+AI-Use Disclosure: Gemini was used for troubleshooting and debugging the code in this project.
